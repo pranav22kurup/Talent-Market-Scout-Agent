@@ -1,0 +1,11 @@
+# Environment variables (contains real API keys — NEVER commit)
+.env
+
+# Python virtual environment
+.venv/
+venv/
+
+# Python bytecode and cache directories
+__pycache__/
+*.py[cod]
+.pytest_cache/
