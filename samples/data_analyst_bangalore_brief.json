@@ -1,0 +1,49 @@
+{
+  "title": "Talent Market Brief: Data Analyst — Bangalore",
+  "summary": "The talent market for Data Analysts in Bangalore reflects a solid pool of 40 relevant postings with a moderate salary disclosure rate of 37.5%. Demand is heavily centered on core technical competencies such as SQL and Power BI, creating a competitive environment for recruiters.",
+  "insights": [
+    {
+      "category": "Demand & Employers",
+      "finding": "Acura Solution leads hiring volume for Data Analysts in Bangalore out of 40 relevant postings.",
+      "confidence": "High",
+      "evidence": "2 postings out of 40 relevant postings"
+    },
+    {
+      "category": "Compensation",
+      "finding": "Salary disclosures show a median annual compensation of 900,000 INR with a 37.5% disclosure rate.",
+      "confidence": "High",
+      "evidence": "15 disclosed salaries out of 40 relevant postings"
+    },
+    {
+      "category": "In-Demand Skills",
+      "finding": "SQL is the most sought-after technical skill, appearing in 12.5% of the analyzed postings.",
+      "confidence": "High",
+      "evidence": "5 mentions across 40 relevant postings"
+    }
+  ],
+  "recommendations": {
+    "suggested_job_title": "Data Analyst",
+    "salary_band": "650,000 INR - 1,450,000 INR annual",
+    "top_skills_for_jd": [
+      "SQL",
+      "Power BI",
+      "BigQuery",
+      "Excel",
+      "Python",
+      "Hadoop"
+    ],
+    "sourcing_tip": "Highlight SQL and Power BI prominently in your job description to capture the attention of top-demand talent actively searching in Bangalore."
+  },
+  "hiring_outlook": {
+    "rating": "Competitive",
+    "reason": "Moderate posting volume with specific technical skill requirements and a 37.5% salary disclosure rate creates a balanced yet competitive hiring landscape."
+  },
+  "run_notes": {
+    "clarifying_qa": "None needed (request was clear).",
+    "postings_analysed": 40,
+    "retries_performed": 0,
+    "assumptions_and_caveats": [
+      "Filtered out 12 off-target postings during relevance screening."
+    ]
+  }
+}

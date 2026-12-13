@@ -1,0 +1,52 @@
+{
+  "title": "Talent Market Brief: Software Engineer — Austin, TX",
+  "summary": "The Austin, TX market for Software Engineers shows solid active demand with 59 relevant postings analyzed, led by employers such as Elastic and Charles Schwab. Salary evidence is thin with only 7 postings disclosing exact figures, though disclosed data indicates a median annual salary of 177,900 USD. Python, Java, and .NET emerge as the leading technical requirements in the region.",
+  "insights": [
+    {
+      "category": "Demand & Employers",
+      "finding": "Demand is active and concentrated among top technology and financial services employers in Austin, led by Elastic and Charles Schwab.",
+      "confidence": "High",
+      "evidence": "Analyzed 59 total relevant postings, with Elastic leading at 6 postings and Charles Schwab at 4."
+    },
+    {
+      "category": "Compensation",
+      "finding": "Salary evidence is thin, with only 11.9% of postings disclosing compensation, but reporting a median of 177,900 USD.",
+      "confidence": "Medium",
+      "evidence": "Only 7 out of 59 postings disclosed salary, resulting in a disclosure rate of 11.9% and a median annual pay of 177,900 USD."
+    },
+    {
+      "category": "In-Demand Skills",
+      "finding": "Python, Java, and .NET are the most critical foundational skills required by employers in this market.",
+      "confidence": "High",
+      "evidence": "Python appears in 9 postings (15.3% share), Java in 7 postings (11.9% share), and .NET in 6 postings (10.2% share)."
+    }
+  ],
+  "recommendations": {
+    "suggested_job_title": "Software Engineer",
+    "salary_band": "130,638 USD - 194,000 USD (Based on thin disclosure data: P25 to P75)",
+    "top_skills_for_jd": [
+      "Python",
+      "Java",
+      ".NET",
+      "Angular",
+      "Linux",
+      "C/C++",
+      "React"
+    ],
+    "sourcing_tip": "Highlight Python and Java requirements prominently in your job description to attract the highest concentration of qualified candidates in Austin."
+  },
+  "hiring_outlook": {
+    "rating": "Competitive",
+    "reason": "Steady recruitment volume across 59 active roles combined with thin salary transparency makes matching market rates competitive."
+  },
+  "run_notes": {
+    "clarifying_qa": "Q: ['What specific type of engineer are you looking to hire (e.g., Software Engineer, Civil Engineer, Mechanical Engineer)?', 'Which city or metropolitan area in Texas is the position located in?'] | A: Software Engineer, Austin",
+    "postings_analysed": 59,
+    "retries_performed": 0,
+    "assumptions_and_caveats": [
+      "Salary evidence is thin; only 7 out of 59 postings disclosed salary.",
+      "Skill counts are extracted from Adzuna API description snippets rather than full job descriptions, so actual skill prevalence may be higher.",
+      "Excluded 52 Adzuna model-predicted salary estimates from compensation bands."
+    ]
+  }
+}

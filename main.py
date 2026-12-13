@@ -52,17 +52,28 @@ def run_scout(hiring_request: str) -> None:
     # Step 1: Invoke the graph until it finishes OR hits interrupt()
     result = graph.invoke(initial_state, config=config)
 
-    # Step 2: Check if the graph paused inside `clarify_node`
-    if "__interrupt__" in result:
+    # Step 2: Handle one or more Human-in-the-Loop pauses (clarify and/or approve_plan)
+    while "__interrupt__" in result:
         payload = result["__interrupt__"][0].value
-        print(payload.get("message", "Clarification needed:"))
-        for idx, question in enumerate(payload.get("questions", []), start=1):
-            print(f"  {idx}. {question}")
+        pause_type = payload.get("type", "clarify")
 
-        # Collect the user's answer and resume on the EXACT SAME thread_id config
-        user_answer = input("\nYour answer: ").strip()
-        print("\nResuming agent with your answers...\n")
-        result = graph.invoke(Command(resume=user_answer), config=config)
+        if pause_type == "approve_plan":
+            plan = payload.get("search_plan", {})
+            print("\n" + payload.get("message", "Review search plan:"))
+            print(f"  Title Variants: {plan.get('title_variants')}")
+            print(f"  Location:       {plan.get('location')} ({plan.get('country_code')})")
+            print(f"  Rationale:      {plan.get('rationale')}")
+            user_input = input("\nPress Enter to approve, or type edits (e.g., 'use Senior Data Analyst'): ").strip()
+            print("\nResuming with approved search plan...\n")
+            result = graph.invoke(Command(resume=user_input or "approve"), config=config)
+        else:
+            print(payload.get("message", "Clarification needed:"))
+            for idx, question in enumerate(payload.get("questions", []), start=1):
+                print(f"  {idx}. {question}")
+            user_answer = input("\nYour answer: ").strip()
+            print("\nResuming agent with your answers...\n")
+            result = graph.invoke(Command(resume=user_answer), config=config)
+
 
     # Step 3: Display final brief and save JSON + Markdown outputs
     brief_md = result.get("market_brief_markdown", "")

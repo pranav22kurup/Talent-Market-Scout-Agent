@@ -4,6 +4,8 @@ LangGraph node implementations for the Day 1 Talent Market Scout skeleton.
 Each node function receives the current `AgentState` and returns a partial dict
 containing only the state keys that node is updating.
 """
+import time
+from functools import lru_cache
 import json
 import os
 from typing import Any, Dict, List
@@ -22,17 +24,78 @@ from agent.state import (
 )
 from agent.tools import fetch_adzuna_jobs
 
+
+import socket
+
+# Prefer IPv4 on AF_UNSPEC to prevent ~168s Windows IPv6 connect-timeout loops
+if not getattr(socket.getaddrinfo, "_ipv4_patched", False):
+    _orig_getaddrinfo = socket.getaddrinfo
+
+    def _ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        if family == socket.AF_UNSPEC:
+            try:
+                return _orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
+            except socket.gaierror:
+                pass
+        return _orig_getaddrinfo(host, port, family, type, proto, flags)
+
+    _ipv4_first_getaddrinfo._ipv4_patched = True
+    socket.getaddrinfo = _ipv4_first_getaddrinfo
+
+    
 # Load GOOGLE_API_KEY and GEMINI_MODEL from .env
 load_dotenv()
 
 
+@lru_cache(maxsize=4)
+def _build_llm(model_name: str, max_retries: int = 1) -> ChatGoogleGenerativeAI:
+    """Cache client instances so HTTP connections are reused; cap thinking on Gemini 4."""
+    kwargs: Dict[str, Any] = {
+        "model": model_name,
+        "timeout": 30,
+        "max_retries": max_retries,
+    }
+    if model_name.startswith("gemini-4"):
+        kwargs["thinking_level"] = "low"
+    return ChatGoogleGenerativeAI(**kwargs)
+
+
 def get_llm() -> ChatGoogleGenerativeAI:
-    model_name = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
-    return ChatGoogleGenerativeAI(
-        model=model_name,
-        timeout=45,
-        max_retries=2,
-    )
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    return _build_llm(model_name, max_retries=1)
+
+
+def get_fallback_model_name() -> str:
+    primary = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    default_fb = "gemini-4-hydrogen" if primary != "gemini-4-hydrogen" else "gemini-3.5-flash-lite"
+    return os.getenv("GEMINI_FALLBACK_MODEL", default_fb)
+
+
+def invoke_structured(schema, messages):
+    """Single primary attempt (0 nested loops) -> lazy fallback model, with timing logs."""
+    primary_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    primary_chain = _build_llm(primary_model, max_retries=0).with_structured_output(schema)
+
+    t0 = time.perf_counter()
+    try:
+        res = primary_chain.invoke(messages)
+        if res is not None:
+            print(f"  [Timer] {schema.__name__} ({primary_model}) -> {time.perf_counter() - t0:.1f}s", flush=True)
+            return res
+        raise ValueError(f"Primary model returned None for {schema.__name__}")
+    except Exception as exc:
+        elapsed = time.perf_counter() - t0
+        print(f"  [Warn] {schema.__name__} failed on {primary_model} after {elapsed:.1f}s: {exc}", flush=True)
+
+    fb_model = get_fallback_model_name()
+    print(f"  [Fallback] Switching to {fb_model} for {schema.__name__}...", flush=True)
+    t1 = time.perf_counter()
+    fallback_chain = _build_llm(fb_model, max_retries=1).with_structured_output(schema)
+    res = fallback_chain.invoke(messages)
+    if res is None:
+        raise ValueError(f"Fallback model returned None for {schema.__name__}")
+    print(f"  [Timer] {schema.__name__} ({fb_model}) -> {time.perf_counter() - t1:.1f}s", flush=True)
+    return res
 
 
 # =============================================================================
@@ -60,7 +123,7 @@ def intake_node(state: AgentState) -> Dict[str, Any]:
         "- When is_clear=False, write 1 to 3 short, practical clarifying questions."
     )
 
-    result: IntakeResult = structured_llm.invoke([
+    result: IntakeResult = invoke_structured(IntakeResult, [
         SystemMessage(content=system_prompt),
         HumanMessage(content=f"Hiring request: {state['raw_request']}"),
     ])
@@ -89,11 +152,12 @@ def clarify_node(state: AgentState) -> Dict[str, Any]:
     # When resumed via `Command(resume=answer)`, LangGraph re-executes this node
     # from line 1 and `interrupt(...)` immediately returns `answer`.
     user_response = interrupt({
+        "type": "clarify",
         "message": "I need a few quick details before searching the job market:",
         "questions": state["clarifying_questions"],
     })
 
-    structured_llm = get_llm().with_structured_output(IntakeResult)
+    
 
     merge_prompt = (
         "Combine the original hiring request, the clarifying questions asked, and the user's answers "
@@ -110,7 +174,7 @@ def clarify_node(state: AgentState) -> Dict[str, Any]:
         f"User answers: {user_response}"
     )
 
-    updated: IntakeResult = structured_llm.invoke([
+    updated: IntakeResult = invoke_structured(IntakeResult, [
         SystemMessage(content=merge_prompt),
         HumanMessage(content=user_context),
     ])
@@ -140,7 +204,7 @@ def plan_search_node(state: AgentState) -> Dict[str, Any]:
     Turn the clarified hiring scope into a concrete Adzuna search plan
     with 1-2 realistic job title variants and a clean location string.
     """
-    structured_llm = get_llm().with_structured_output(SearchPlan)
+    
 
     system_prompt = (
         "You are planning a job market search against the Adzuna Jobs API.\n"
@@ -156,13 +220,52 @@ def plan_search_node(state: AgentState) -> Dict[str, Any]:
         f"Optional details: {state.get('optional_details')}"
     )
 
-    plan: SearchPlan = structured_llm.invoke([
+    plan: SearchPlan = invoke_structured(SearchPlan, [
         SystemMessage(content=system_prompt),
         HumanMessage(content=context),
     ])
 
     return {"search_plan": plan.model_dump()}
 
+# =============================================================================
+# Node 3b (Bonus): Human-in-the-Loop Pause to Approve / Edit Search Plan
+# =============================================================================
+
+def approve_plan_node(state: AgentState) -> Dict[str, Any]:
+    """Pause so the user can approve or edit the drafted search plan before fetching."""
+    decision = interrupt({
+        "type": "approve_plan",
+        "message": "Review the search plan before fetching postings:",
+        "search_plan": state["search_plan"],
+    })
+
+    current_plan = dict(state["search_plan"])
+
+    # Structured edit dict (used by the Streamlit Web UI)
+    if isinstance(decision, dict):
+        if decision.get("title_variants"):
+            current_plan["title_variants"] = decision["title_variants"]
+        if "location" in decision:
+            current_plan["location"] = decision["location"]
+        if decision.get("country_code"):
+            current_plan["country_code"] = decision["country_code"].lower().strip()
+        return {"search_plan": current_plan}
+
+    # CLI string: blank / 'approve' / 'y' keeps plan unchanged
+    text = str(decision or "").strip()
+    if text.lower() in {"", "y", "yes", "ok", "approve"}:
+        return {"search_plan": current_plan}
+
+    # Free-text edit instructions merged via LLM structured output
+    updated: SearchPlan = invoke_structured(SearchPlan, [
+        SystemMessage(
+            content="Update the existing Adzuna search plan using the user's edit instructions. Keep unchanged fields."
+        ),
+        HumanMessage(
+            content=f"Current search plan:\n{json.dumps(current_plan)}\n\nUser edits: {text}"
+        ),
+    ])
+    return {"search_plan": updated.model_dump()}
 
 # =============================================================================
 # Node 4: Fetch Postings via LLM Tool Calling + Deduplication
@@ -233,7 +336,6 @@ def broaden_search_node(state: AgentState) -> Dict[str, Any]:
     print(f"[Retry {state.get('retry_count', 0) + 1}] Broadening search...", flush=True)
     next_retry = state.get("retry_count", 0) + 1
     prev_plan = state.get("search_plan", {})
-    structured_llm = get_llm().with_structured_output(SearchPlan)
 
     system_prompt = (
         "The previous Adzuna job search returned too few postings.\n"
@@ -251,7 +353,7 @@ def broaden_search_node(state: AgentState) -> Dict[str, Any]:
         f"Previous search plan: {json.dumps(prev_plan)}"
     )
 
-    broadened: SearchPlan = structured_llm.invoke([
+    broadened: SearchPlan = invoke_structured(SearchPlan, [
         SystemMessage(content=system_prompt),
         HumanMessage(content=context),
     ])
@@ -268,14 +370,14 @@ def broaden_search_node(state: AgentState) -> Dict[str, Any]:
 
 def analyse_batch_node(state: BatchInputState) -> Dict[str, Any]:
     print(f"[4/6] Analysing batch #{state['batch_index']} ({len(state['batch_postings'])} postings)...", flush=True)
-    structured_llm = get_llm().with_structured_output(BatchExtractionResult)
+    
 
     compact_batch = [
         {
             "id": str(job.get("id", "")),
             "title": job.get("title", ""),
             "company": job.get("company", ""),
-            "description": (job.get("description") or "")[:500],
+            "description": (job.get("description") or "")[:300],
         }
         for job in state["batch_postings"]
     ]
@@ -299,7 +401,7 @@ def analyse_batch_node(state: BatchInputState) -> Dict[str, Any]:
         f"{json.dumps(compact_batch, ensure_ascii=False)}"
     )
 
-    result: BatchExtractionResult = structured_llm.invoke([
+    result: BatchExtractionResult = invoke_structured(BatchExtractionResult, [
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt),
     ])
@@ -334,7 +436,7 @@ def merge_analysis_node(state: AgentState) -> Dict[str, Any]:
 
 def write_brief_node(state: AgentState) -> Dict[str, Any]:
     print("[6/6] Writing market brief...", flush=True)
-    structured_llm = get_llm().with_structured_output(MarketBrief)
+    
 
     metrics = state.get("analysis_metrics", {})
     clarifying_qa = (
@@ -368,7 +470,7 @@ def write_brief_node(state: AgentState) -> Dict[str, Any]:
         "analysis_metrics": metrics,
     }
 
-    brief: MarketBrief = structured_llm.invoke([
+    brief: MarketBrief = invoke_structured(MarketBrief, [
         SystemMessage(content=system_prompt),
         HumanMessage(content=f"Generate the structured MarketBrief from this data:\n{json.dumps(payload, indent=2)}"),
     ])

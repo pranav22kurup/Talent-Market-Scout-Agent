@@ -21,6 +21,7 @@ from agent.nodes import (
     merge_analysis_node,
     plan_search_node,
     write_brief_node,
+    approve_plan_node,
 )
 from agent.state import AgentState
 
@@ -36,7 +37,7 @@ def route_after_intake(state: AgentState) -> str:
 
 MIN_POSTINGS_THRESHOLD = 15
 MAX_RETRIES = 2
-BATCH_SIZE = 40
+BATCH_SIZE = 20
 
 
 def route_after_fetch(state: AgentState) -> Union[str, List[Send]]:
@@ -74,6 +75,7 @@ def build_graph():
     builder.add_node("intake", intake_node)
     builder.add_node("clarify", clarify_node)
     builder.add_node("plan_search", plan_search_node)
+    builder.add_node("approve_plan", approve_plan_node)
     builder.add_node("fetch_postings", fetch_postings_node)
     builder.add_node("broaden_search", broaden_search_node)
     builder.add_node("analyse_batch", analyse_batch_node)
@@ -91,7 +93,8 @@ def build_graph():
         },
     )
     builder.add_edge("clarify", "plan_search")
-    builder.add_edge("plan_search", "fetch_postings")
+    builder.add_edge("plan_search", "approve_plan")
+    builder.add_edge("approve_plan", "fetch_postings")
 
     # Day 2 will route from here to retry-check and analysis
     builder.add_conditional_edges(

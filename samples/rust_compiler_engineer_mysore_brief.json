@@ -1,0 +1,44 @@
+{
+  "title": "Talent Market Brief: Staff Rust Compiler Engineer — Mysore",
+  "summary": "The talent market for Staff Rust Compiler Engineers in Mysore currently has no active postings based on our search. Sourcing for this niche role locally will require alternative talent acquisition strategies.",
+  "insights": [
+    {
+      "category": "Demand & Employers",
+      "finding": "There is currently zero active job posting volume for this specific title and location combination.",
+      "confidence": "Low",
+      "evidence": "0 relevant postings found out of 26 total fetched."
+    },
+    {
+      "category": "Compensation",
+      "finding": "Salary evidence is extremely thin, preventing the establishment of reliable local pay bands.",
+      "confidence": "Low",
+      "evidence": "0 disclosed salaries out of 0 relevant postings."
+    }
+  ],
+  "recommendations": {
+    "suggested_job_title": "Staff Rust Compiler Engineer",
+    "salary_band": "Salary evidence is thin; unable to determine local market rate.",
+    "top_skills_for_jd": [
+      "Rust",
+      "Compiler Design",
+      "LLVM",
+      "Systems Programming",
+      "Performance Optimization"
+    ],
+    "sourcing_tip": "Consider expanding the geographic search to broader tech hubs in India or offering remote work arrangements to attract qualified Rust compiler talent."
+  },
+  "hiring_outlook": {
+    "rating": "Hard to fill",
+    "reason": "Zero local posting volume and an extremely niche skill set make local sourcing exceptionally difficult."
+  },
+  "run_notes": {
+    "clarifying_qa": "None needed (request was clear).",
+    "postings_analysed": 0,
+    "retries_performed": 1,
+    "assumptions_and_caveats": [
+      "Skill counts are extracted from Adzuna API description snippets rather than full job descriptions, so actual skill prevalence may be higher.",
+      "Filtered out 26 off-target postings during relevance screening.",
+      "Thin sample warning: only 0 relevant postings available after search/retries."
+    ]
+  }
+}
