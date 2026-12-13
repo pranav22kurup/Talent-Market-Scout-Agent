@@ -2,7 +2,7 @@
 
 A stateful LangGraph agent that scopes a hiring request, pauses for human clarification and search-plan approval, fetches live job postings via the Adzuna Jobs API, runs parallel batched market analysis, and produces a structured Market Brief in both **JSON** and **Markdown**.
 
-> **Live Demo:** `<paste-your-streamlit-cloud-url-here>` *(deployed via Streamlit Community Cloud)*
+> **Live Demo:** https://talent-market-scout-agent-8005.streamlit.app/ *(deployed via Streamlit Community Cloud)*
 
 ---
 
