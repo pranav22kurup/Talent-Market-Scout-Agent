@@ -4,15 +4,22 @@ LangGraph node implementations for the Day 1 Talent Market Scout skeleton.
 Each node function receives the current `AgentState` and returns a partial dict
 containing only the state keys that node is updating.
 """
-
+import json
 import os
 from typing import Any, Dict, List
 from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.types import interrupt
-
-from agent.state import AgentState, IntakeResult, SearchPlan
+from agent.analysis import compute_market_metrics, render_brief_markdown
+from agent.state import (
+    AgentState,
+    BatchExtractionResult,
+    BatchInputState,
+    IntakeResult,
+    MarketBrief,
+    SearchPlan,
+)
 from agent.tools import fetch_adzuna_jobs
 
 # Load GOOGLE_API_KEY and GEMINI_MODEL from .env
@@ -20,12 +27,12 @@ load_dotenv()
 
 
 def get_llm() -> ChatGoogleGenerativeAI:
-    """
-    Create a Gemini chat model client using Google AI Studio credentials.
-    Reads GOOGLE_API_KEY automatically from the environment.
-    """
     model_name = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
-    return ChatGoogleGenerativeAI(model=model_name)
+    return ChatGoogleGenerativeAI(
+        model=model_name,
+        timeout=45,
+        max_retries=2,
+    )
 
 
 # =============================================================================
@@ -33,6 +40,7 @@ def get_llm() -> ChatGoogleGenerativeAI:
 # =============================================================================
 
 def intake_node(state: AgentState) -> Dict[str, Any]:
+    print("[1/6] Running intake...", flush=True)
     """
     Parse the raw hiring request into structured fields and decide whether
     it is specific enough to search or requires human clarification.
@@ -127,6 +135,7 @@ def clarify_node(state: AgentState) -> Dict[str, Any]:
 # =============================================================================
 
 def plan_search_node(state: AgentState) -> Dict[str, Any]:
+    print("[2/6] Planning search...", flush=True)
     """
     Turn the clarified hiring scope into a concrete Adzuna search plan
     with 1-2 realistic job title variants and a clean location string.
@@ -160,6 +169,7 @@ def plan_search_node(state: AgentState) -> Dict[str, Any]:
 # =============================================================================
 
 def fetch_postings_node(state: AgentState) -> Dict[str, Any]:
+    print("[3/6] Fetching postings from Adzuna...", flush=True)
     """
     Bind the `fetch_adzuna_jobs` tool to Gemini so the model decides how to call it,
     execute the requested tool calls, and deduplicate the returned postings.
@@ -170,7 +180,7 @@ def fetch_postings_node(state: AgentState) -> Dict[str, Any]:
     system_prompt = (
         "You are a jobs data fetcher. Use the `fetch_adzuna_jobs` tool to execute the search plan.\n"
         "Call `fetch_adzuna_jobs` once for each title variant in `title_variants` using the planned "
-        "location, country_code, and results_per_page=20."
+        "location, country_code, and results_per_page=30."
     )
 
     ai_message = llm_with_tools.invoke([
@@ -213,4 +223,160 @@ def fetch_postings_node(state: AgentState) -> Dict[str, Any]:
     return {
         "postings": unique_postings,
         "fetch_errors": errors,
+    }
+
+# =============================================================================
+# Node 5 (Day 2): Broaden Search on Thin Results (Max 2 Retries)
+# =============================================================================
+
+def broaden_search_node(state: AgentState) -> Dict[str, Any]:
+    print(f"[Retry {state.get('retry_count', 0) + 1}] Broadening search...", flush=True)
+    next_retry = state.get("retry_count", 0) + 1
+    prev_plan = state.get("search_plan", {})
+    structured_llm = get_llm().with_structured_output(SearchPlan)
+
+    system_prompt = (
+        "The previous Adzuna job search returned too few postings.\n"
+        "Create a BROADER search plan:\n"
+        "- Retry 1: Use broader, more common job titles (drop strict seniority prefixes or niche modifiers) "
+        "and/or widen the city to its broader metro/state.\n"
+        "- Retry 2: Use the broadest standard role title and widen to state or nationwide (empty location string).\n"
+        "Do NOT repeat the exact same title_variants and location from the previous plan."
+    )
+
+    context = (
+        f"Retry attempt: {next_retry} of 2\n"
+        f"Original role: {state.get('role')} | Location: {state.get('location')} ({state.get('country_code')})\n"
+        f"Postings found so far: {len(state.get('postings', []))}\n"
+        f"Previous search plan: {json.dumps(prev_plan)}"
+    )
+
+    broadened: SearchPlan = structured_llm.invoke([
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=context),
+    ])
+
+    return {
+        "search_plan": broadened.model_dump(),
+        "retry_count": next_retry,
+    }
+
+
+# =============================================================================
+# Node 6 (Day 2): Parallel Batch Analysis Worker (invoked via Send())
+# =============================================================================
+
+def analyse_batch_node(state: BatchInputState) -> Dict[str, Any]:
+    print(f"[4/6] Analysing batch #{state['batch_index']} ({len(state['batch_postings'])} postings)...", flush=True)
+    structured_llm = get_llm().with_structured_output(BatchExtractionResult)
+
+    compact_batch = [
+        {
+            "id": str(job.get("id", "")),
+            "title": job.get("title", ""),
+            "company": job.get("company", ""),
+            "description": (job.get("description") or "")[:500],
+        }
+        for job in state["batch_postings"]
+    ]
+
+    system_prompt = (
+        "You are a job market analyst processing a batch of job postings.\n"
+        "For EVERY posting in the batch:\n"
+        "1. Return its exact `posting_id`.\n"
+        "2. Set `is_relevant=True` if the posting genuinely fits the target role; "
+        "`False` if it is clearly a different profession/role.\n"
+        "3. Extract distinct technical, tool, and domain skills explicitly mentioned in the title or description "
+        "(use standard canonical names like 'Python', 'SQL', 'PostgreSQL', 'Power BI', 'AWS', 'React'). "
+        "Do not invent skills not supported by the text."
+    )
+
+    user_prompt = (
+        f"Target role: {state['role']}\n"
+        f"Target location: {state['location']}\n"
+        f"Optional details: {state['optional_details']}\n\n"
+        f"Postings batch #{state['batch_index']}:\n"
+        f"{json.dumps(compact_batch, ensure_ascii=False)}"
+    )
+
+    result: BatchExtractionResult = structured_llm.invoke([
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=user_prompt),
+    ])
+
+    return {
+        "batch_analyses": [
+            {
+                "batch_index": state["batch_index"],
+                "extractions": [e.model_dump() for e in result.extractions],
+            }
+        ]
+    }
+
+
+# =============================================================================
+# Node 7 (Day 2): Deterministic Merge & Math
+# =============================================================================
+
+def merge_analysis_node(state: AgentState) -> Dict[str, Any]:
+    print("[5/6] Merging metrics...", flush=True)
+    metrics = compute_market_metrics(
+        postings=state.get("postings", []),
+        batch_analyses=state.get("batch_analyses", []),
+        country_code=state.get("country_code", "us"),
+    )
+    return {"analysis_metrics": metrics}
+
+
+# =============================================================================
+# Node 8 (Day 2): Write Structured Market Brief (JSON + Markdown)
+# =============================================================================
+
+def write_brief_node(state: AgentState) -> Dict[str, Any]:
+    print("[6/6] Writing market brief...", flush=True)
+    structured_llm = get_llm().with_structured_output(MarketBrief)
+
+    metrics = state.get("analysis_metrics", {})
+    clarifying_qa = (
+        f"Q: {state.get('clarifying_questions')} | A: {state.get('user_answers')}"
+        if state.get("user_answers")
+        else "None needed (request was clear)."
+    )
+
+    system_prompt = (
+        "You are a senior Talent Market Intelligence analyst writing an actionable hiring brief for a recruiter.\n"
+        "STRICT GROUNDING RULES:\n"
+        "- Use ONLY the numbers provided in `analysis_metrics`. Never invent counts, percentages, or salaries.\n"
+        "- Use the exact confidence tags provided in `analysis_metrics.confidence` "
+        "(use `demand_and_skills` for demand/employer/skill insights and `compensation` for pay insights).\n"
+        "- If `disclosed_count` is 0 or very low, explicitly state that salary evidence is thin rather than guessing.\n"
+        "- Include all `assumptions` and any `fetch_errors` inside `run_notes.assumptions_and_caveats`.\n"
+        "- Keep tone crisp, practical, and recruiter-ready."
+    )
+
+    payload = {
+        "raw_request": state.get("raw_request"),
+        "clarified_scope": {
+            "role": state.get("role"),
+            "location": state.get("location"),
+            "country_code": state.get("country_code"),
+            "optional_details": state.get("optional_details"),
+        },
+        "clarifying_qa": clarifying_qa,
+        "retries_performed": state.get("retry_count", 0),
+        "fetch_errors": state.get("fetch_errors", []),
+        "analysis_metrics": metrics,
+    }
+
+    brief: MarketBrief = structured_llm.invoke([
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=f"Generate the structured MarketBrief from this data:\n{json.dumps(payload, indent=2)}"),
+    ])
+
+    brief_dict = brief.model_dump()
+    brief_md = render_brief_markdown(brief_dict)
+
+    return {
+        "market_brief": brief_dict,
+        "market_brief_markdown": brief_md,
     }

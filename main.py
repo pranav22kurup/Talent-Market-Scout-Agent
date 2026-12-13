@@ -4,11 +4,16 @@ CLI entry point to run and test the Day 1 Talent Market Scout Agent.
 Usage:
     python main.py
 """
-
+import json
+import os
+import re
 import uuid
 from langgraph.types import Command
 from agent.graph import build_graph
 
+def _slugify(text: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9]+", "_", text.lower()).strip("_")
+    return slug[:50] or "market_brief"
 
 def run_scout(hiring_request: str) -> None:
     """Execute one full run of the agent, handling human-in-the-loop pause/resume."""
@@ -16,7 +21,10 @@ def run_scout(hiring_request: str) -> None:
 
     # Each run needs a unique thread_id so MemorySaver can track its checkpoint state
     thread_id = f"run-{uuid.uuid4().hex[:8]}"
-    config = {"configurable": {"thread_id": thread_id}}
+    config = {
+        "configurable": {"thread_id": thread_id},
+        "max_concurrency": 2,
+    }
 
     # Initialize every field of AgentState cleanly
     initial_state = {
@@ -32,6 +40,10 @@ def run_scout(hiring_request: str) -> None:
         "postings": [],
         "fetch_errors": [],
         "retry_count": 0,
+        "batch_analyses": [],
+        "analysis_metrics": {},
+        "market_brief": {},
+        "market_brief_markdown": "",
     }
 
     print(f"\n--- Starting Talent Market Scout (thread: {thread_id}) ---")
@@ -52,31 +64,31 @@ def run_scout(hiring_request: str) -> None:
         print("\nResuming agent with your answers...\n")
         result = graph.invoke(Command(resume=user_answer), config=config)
 
-    # Step 3: Display Day 1 verification output
-    print("=== Clarified Scope ===")
-    print(f"Role:             {result.get('role')}")
-    print(f"Location:         {result.get('location')} ({result.get('country_code')})")
-    print(f"Optional Details: {result.get('optional_details')}")
+    # Step 3: Display final brief and save JSON + Markdown outputs
+    brief_md = result.get("market_brief_markdown", "")
+    brief_json = result.get("market_brief", {})
+    batches_run = len(result.get("batch_analyses", []))
 
-    print("\n=== Search Plan ===")
-    plan = result.get("search_plan", {})
-    print(f"Title Variants:   {plan.get('title_variants')}")
-    print(f"Location Query:   {plan.get('location')} ({plan.get('country_code')})")
-    print(f"Rationale:        {plan.get('rationale')}")
+    print("=" * 72)
+    print(brief_md)
+    print("=" * 72)
+    print(
+        f"Stats -> Fetched: {len(result.get('postings', []))} | "
+        f"Parallel batches: {batches_run} | Retries: {result.get('retry_count', 0)}"
+    )
 
-    postings = result.get("postings", [])
-    print(f"\n=== Fetched {len(postings)} Unique Postings (showing up to 5) ===")
-    for job in postings[:5]:
-        if job.get("salary_min") or job.get("salary_max"):
-            salary_str = f"{job.get('salary_min')} - {job.get('salary_max')}"
-        else:
-            salary_str = "Not disclosed"
-        print(f"- {job['title']} | {job['company']} | {job['location']} | Salary: {salary_str}")
+    os.makedirs("outputs", exist_ok=True)
+    slug = _slugify(f"{result.get('role', 'role')}_{result.get('location', 'loc')}")
+    json_path = os.path.join("outputs", f"{slug}_brief.json")
+    md_path = os.path.join("outputs", f"{slug}_brief.md")
 
-    if result.get("fetch_errors"):
-        print("\n=== Fetch Warnings / Errors ===")
-        for err in result["fetch_errors"]:
-            print(f"- {err}")
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(brief_json, f, indent=2, ensure_ascii=False)
+    with open(md_path, "w", encoding="utf-8") as f:
+        f.write(brief_md)
+
+    print(f"Saved JSON -> {json_path}")
+    print(f"Saved Markdown -> {md_path}")
 
 
 if __name__ == "__main__":
